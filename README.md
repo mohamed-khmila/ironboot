@@ -17,6 +17,14 @@ app: hello from firmware v1.0.0+42
 ```
 *The real bootloader binary booting a signed application on an emulated Cortex-M4 (QEMU), captured from the CI run.*
 
+This repository is one part of a small end-to-end IoT system:
+
+| Repository | Layer | What it does |
+|---|---|---|
+| [vibesentinel](https://github.com/mohamed-khmila/vibesentinel) | Sensor node (ESP32, FreeRTOS, C) | Listens to vibration, runs a TinyML model on the device, publishes health over MQTT |
+| **ironboot** (this one) | Bootloader (STM32, bare-metal C) | Verifies signed firmware and updates without bricking, even if power fails mid-update |
+| [sentinel-gateway](https://github.com/mohamed-khmila/sentinel-gateway) | Edge gateway (Python, asyncio) | Collects what the fleet says, raises alerts, rolls out firmware in waves that halt on their own |
+
 ---
 
 ## Contents

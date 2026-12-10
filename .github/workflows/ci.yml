@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  host-tests:
+    name: Unit + power-failure tests (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S host -B build-host -DIB_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build-host -j
+      - run: ctest --test-dir build-host --output-on-failure
+
+  mutation:
+    name: Mutation testing (tests must catch injected bugs)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./tools/mutation_check.sh
+
+  coverage-and-static-analysis:
+    name: Coverage + cppcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcovr cppcheck
+      - run: cmake -S host -B build-cov -DIB_COVERAGE=ON && cmake --build build-cov -j && ctest --test-dir build-cov
+      - run: gcovr --root . --filter core/src --exclude '.*keys_dev.c' --print-summary --txt
+      - run: >
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 -q
+          -I core/include core/src port/stm32f4 app
+
+  firmware-and-qemu:
+    name: STM32F4 build + boot in QEMU
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography
+      - name: Build for hardware (USART2 console)
+        run: |
+          cmake -S port -B build-arm-hw -DCMAKE_TOOLCHAIN_FILE=$PWD/port/arm-none-eabi.cmake
+          cmake --build build-arm-hw -j
+      - name: Build for QEMU (semihosting console)
+        run: |
+          cmake -S port -B build-arm -DCMAKE_TOOLCHAIN_FILE=$PWD/port/arm-none-eabi.cmake -DIB_CONSOLE=semihost
+          cmake --build build-arm -j
+      - name: Boot scenarios on emulated Cortex-M4
+        run: ./tools/qemu_test.sh build-arm
+      - name: Sign release artifact
+        run: |
+          python3 tools/ironsign.py sign --key keys/dev_signing_key.pem --version 1.0.0+${{ github.run_number }} \
+            --counter 1 build-arm-hw/demo_app.bin -o build-arm-hw/demo_app.signed.bin
+          python3 tools/ironsign.py inspect build-arm-hw/demo_app.signed.bin --key keys/dev_signing_key.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stm32f4-firmware
+          path: |
+            build-arm-hw/ironboot.elf
+            build-arm-hw/ironboot.bin
+            build-arm-hw/demo_app.signed.bin
